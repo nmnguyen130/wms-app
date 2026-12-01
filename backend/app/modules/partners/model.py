@@ -1,62 +1,33 @@
-import uuid
+from datetime import datetime
 from enum import StrEnum
+from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, String, Text, text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import Boolean, DateTime, String, Text, func, text
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base, UUIDPrimaryKeyMixin
+from app.core.database import Base
 
 
-class PartnerRole(StrEnum):
+class PartnerType(StrEnum):
     SUPPLIER = "SUPPLIER"
     CUSTOMER = "CUSTOMER"
+    BOTH = "BOTH"
 
 
-_ROLE_VALUES = ", ".join(f"'{role.value}'" for role in PartnerRole)
-
-
-class Partner(UUIDPrimaryKeyMixin, Base):
+class Partner(Base):
     __tablename__ = "partners"
 
-    code: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    partner_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(
-        Boolean,
-        default=True,
-        server_default=text("true"),
-        nullable=False,
+        Boolean, default=True, server_default=text("true"), nullable=False
     )
-
-    role_assignments: Mapped[list["PartnerRoleAssignment"]] = relationship(
-        back_populates="partner",
-        cascade="all, delete-orphan",
-        lazy="selectin",
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-
-    @property
-    def roles(self) -> list[PartnerRole]:
-        return sorted(
-            (PartnerRole(assignment.role) for assignment in self.role_assignments),
-            key=lambda role: role.value,
-        )
-
-    def has_role(self, role: PartnerRole) -> bool:
-        return any(assignment.role == role.value for assignment in self.role_assignments)
-
-
-class PartnerRoleAssignment(Base):
-    __tablename__ = "partner_roles"
-    __table_args__ = (
-        CheckConstraint(f"role IN ({_ROLE_VALUES})", name="role_valid"),
-    )
-
-    partner_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("partners.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    role: Mapped[str] = mapped_column(String(20), primary_key=True)
-
-    partner: Mapped[Partner] = relationship(back_populates="role_assignments")

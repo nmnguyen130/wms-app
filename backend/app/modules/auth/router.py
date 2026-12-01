@@ -3,9 +3,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_permission
-from app.utils.pagination import PaginatedResponse, PaginationParams, paginate
-from app.core.permissions import Permission
+from app.api.deps import get_current_user, require_permission
+from app.core.database import get_db
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.auth.model import User
 from app.modules.auth.schemas import (
     LoginRequest,
@@ -19,28 +19,23 @@ from app.modules.auth.schemas import (
     UserResponse,
 )
 from app.modules.auth.service import AuthService
+from app.security.permissions import Permission
 
-router = APIRouter(prefix="/auth", tags=["Auth"])
-users_router = APIRouter(prefix="/users", tags=["Users"])
+router = APIRouter(prefix="/auth", tags=["auth"])
+users_router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(
-    data: LoginRequest,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
+async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     return await AuthService(db).login(data)
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh(
-    data: RefreshRequest,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
+async def refresh(data: RefreshRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     return await AuthService(db).refresh(data.refresh_token)
 
 
-@router.post("/logout", response_model=dict[str, str])
+@router.post("/logout")
 async def logout(
     data: LogoutRequest | None = None,
     current_user: User = Depends(get_current_user),
@@ -60,9 +55,7 @@ async def change_password(
 
 
 @users_router.get("/me", response_model=UserResponse)
-async def get_my_profile(
-    current_user: User = Depends(get_current_user),
-) -> UserResponse:
+async def get_my_profile(current_user: User = Depends(get_current_user)) -> UserResponse:
     return UserResponse.model_validate(current_user)
 
 
@@ -86,14 +79,14 @@ async def create_user(
     return UserResponse.model_validate(user)
 
 
-@users_router.get("", response_model=PaginatedResponse[UserResponse])
+@users_router.get("", response_model=Page[UserResponse])
 async def list_users(
-    pagination: PaginationParams = Depends(),
+    params: PageParams = Depends(),
     _: User = Depends(require_permission(Permission.USERS_MANAGE)),
     db: AsyncSession = Depends(get_db),
-) -> PaginatedResponse[UserResponse]:
-    users, total = await AuthService(db).list_users(pagination)
-    return paginate([UserResponse.model_validate(user) for user in users], total, pagination)
+) -> Page[UserResponse]:
+    users, total = await AuthService(db).list_users(params)
+    return paginate([UserResponse.model_validate(u) for u in users], total, params)
 
 
 @users_router.get("/{user_id}", response_model=UserResponse)

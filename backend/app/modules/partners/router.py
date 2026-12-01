@@ -1,17 +1,18 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, require_permission
-from app.utils.pagination import PaginatedResponse, PaginationParams, paginate
-from app.core.permissions import Permission
+from app.api.deps import get_current_user, require_permission
+from app.core.database import get_db
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.auth.model import User
-from app.modules.partners.model import PartnerRole
+from app.modules.partners.model import PartnerType
 from app.modules.partners.schemas import PartnerCreate, PartnerResponse, PartnerUpdate
 from app.modules.partners.service import PartnerService
+from app.security.permissions import Permission
 
-router = APIRouter(prefix="/partners", tags=["Partners"])
+router = APIRouter(prefix="/partners", tags=["partners"])
 
 
 @router.post("", response_model=PartnerResponse, status_code=status.HTTP_201_CREATED)
@@ -20,28 +21,23 @@ async def create_partner(
     current_user: User = Depends(require_permission(Permission.PARTNERS_WRITE)),
     db: AsyncSession = Depends(get_db),
 ) -> PartnerResponse:
-    partner = await PartnerService(db).create(current_user, data)
-    return PartnerResponse.model_validate(partner)
+    return PartnerResponse.model_validate(await PartnerService(db).create(current_user, data))
 
 
-@router.get("", response_model=PaginatedResponse[PartnerResponse])
+@router.get("", response_model=Page[PartnerResponse])
 async def list_partners(
-    pagination: PaginationParams = Depends(),
-    role: PartnerRole | None = None,
-    is_active: bool | None = None,
+    params: PageParams = Depends(),
+    partner_type: PartnerType | None = Query(default=None),
+    is_active: bool | None = Query(default=None),
     _: User = Depends(require_permission(Permission.PARTNERS_READ)),
     db: AsyncSession = Depends(get_db),
-) -> PaginatedResponse[PartnerResponse]:
-    partners, total = await PartnerService(db).list(
-        pagination,
-        role=role,
+) -> Page[PartnerResponse]:
+    items, total = await PartnerService(db).list(
+        params,
+        partner_type=partner_type.value if partner_type else None,
         is_active=is_active,
     )
-    return paginate(
-        [PartnerResponse.model_validate(partner) for partner in partners],
-        total,
-        pagination,
-    )
+    return paginate([PartnerResponse.model_validate(p) for p in items], total, params)
 
 
 @router.get("/{partner_id}", response_model=PartnerResponse)
@@ -60,8 +56,9 @@ async def update_partner(
     current_user: User = Depends(require_permission(Permission.PARTNERS_WRITE)),
     db: AsyncSession = Depends(get_db),
 ) -> PartnerResponse:
-    partner = await PartnerService(db).update(current_user, partner_id, data)
-    return PartnerResponse.model_validate(partner)
+    return PartnerResponse.model_validate(
+        await PartnerService(db).update(current_user, partner_id, data)
+    )
 
 
 @router.delete("/{partner_id}", status_code=status.HTTP_204_NO_CONTENT)

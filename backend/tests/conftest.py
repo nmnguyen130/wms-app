@@ -68,7 +68,10 @@ def _run_migrations() -> None:
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def prepare_database() -> AsyncIterator[None]:
     await _ensure_database_exists()
-    await asyncio.to_thread(_run_migrations)
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+        await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
 

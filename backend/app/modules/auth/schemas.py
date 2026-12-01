@@ -3,8 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-from app.core.permissions import Role
-from app.utils.security import validate_password_strength
+from app.security.permissions import Role
 
 
 class LoginRequest(BaseModel):
@@ -33,8 +32,7 @@ class PasswordChangeRequest(BaseModel):
     @model_validator(mode="after")
     def check_new_password(self) -> "PasswordChangeRequest":
         if self.new_password == self.current_password:
-            raise ValueError("new_password must be different from current_password")
-        validate_password_strength(self.new_password)
+            raise ValueError("New password must be different from current password")
         return self
 
 
@@ -44,11 +42,6 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=12, max_length=72)
     role: Role = Role.OPERATOR
     warehouse_ids: list[UUID] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def check_password_policy(self) -> "UserCreate":
-        validate_password_strength(self.password)
-        return self
 
 
 class UserAccessUpdate(BaseModel):
@@ -74,6 +67,6 @@ class UserResponse(BaseModel):
     full_name: str
     email: EmailStr
     role: Role
-    warehouse_ids: list[UUID]
+    warehouse_ids: list[UUID] = []
     is_active: bool
     created_at: datetime

@@ -1,29 +1,27 @@
+import math
 import re
 import time
 import uuid
 from functools import lru_cache
 
 from fastapi.responses import JSONResponse
-from limits import RateLimitItem, parse
-from limits.aio.storage import MemoryStorage
-from limits.aio.strategies import MovingWindowRateLimiter
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
 from app.core.context import RequestContext, bind_context, get_current_context
+from app.core.redis import get_redis
 
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
-_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
-    (b"x-content-type-options", b"nosniff"),
-    (b"x-frame-options", b"DENY"),
-    (b"referrer-policy", b"no-referrer"),
-)
-_HSTS_HEADER = (b"strict-transport-security", b"max-age=63072000; includeSubDomains; preload")
+_SECURITY_HEADERS = {
+    b"x-content-type-options": b"nosniff",
+    b"x-frame-options": b"DENY",
+    b"referrer-policy": b"no-referrer",
+}
+_PERIOD_SECONDS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
+_POLICY_RE = re.compile(r"^(\d+)\s*/\s*(second|minute|hour|day)s?$", re.IGNORECASE)
 
 
 class RequestContextMiddleware:
-    """ASGI middleware for correlation IDs, client IP extraction, timing, and security headers."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
@@ -32,109 +30,105 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
             return
 
-        start_time = time.perf_counter()
+        started_at = time.perf_counter()
         headers = dict(scope.get("headers", []))
-
-        raw_request_id = headers.get(b"x-request-id", b"").decode("latin-1")
-        request_id = raw_request_id if _REQUEST_ID_RE.fullmatch(raw_request_id) else str(uuid.uuid4())
-
+        raw_id = headers.get(b"x-request-id", b"").decode("latin-1")
+        request_id = raw_id if _REQUEST_ID_RE.fullmatch(raw_id) else str(uuid.uuid4())
         client = scope.get("client")
-        client_ip = client[0] if client else "127.0.0.1"
-
-        ctx = RequestContext(
+        context = RequestContext(
             request_id=request_id,
-            client_ip=client_ip,
+            client_ip=client[0] if client else None,
         )
 
-        content_length = headers.get(b"content-length")
-        if content_length:
-            try:
-                if int(content_length) > settings.MAX_REQUEST_BODY_BYTES:
-                    response = JSONResponse(
-                        status_code=413,
-                        content={
-                            "detail": "Request payload too large",
-                            "error_code": "PAYLOAD_TOO_LARGE",
-                            "status_code": 413,
-                            "request_id": request_id,
-                        },
-                        headers={"x-request-id": request_id},
-                    )
-                    await response(scope, receive, send)
-                    return
-            except ValueError:
-                pass
-
-        async def send_wrapper(message: Message) -> None:
+        async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
-                duration_ms = (time.perf_counter() - start_time) * 1000.0
-                response_headers = list(message.get("headers", []))
-                response_headers.append((b"x-request-id", request_id.encode("latin-1")))
-                response_headers.append((b"x-process-time-ms", f"{duration_ms:.2f}".encode("latin-1")))
-                response_headers.extend(_SECURITY_HEADERS)
+                managed = {b"x-request-id", b"x-process-time-ms", *_SECURITY_HEADERS}
                 if settings.ENVIRONMENT == "production":
-                    response_headers.append(_HSTS_HEADER)
+                    managed.add(b"strict-transport-security")
+                response_headers = [
+                    (k, v) for k, v in message.get("headers", []) if k.lower() not in managed
+                ]
+                response_headers.extend(_SECURITY_HEADERS.items())
+                response_headers.extend([
+                    (b"x-request-id", request_id.encode("ascii")),
+                    (b"x-process-time-ms", f"{(time.perf_counter() - started_at) * 1000:.2f}".encode()),
+                ])
+                if settings.ENVIRONMENT == "production":
+                    response_headers.append((b"strict-transport-security", b"max-age=31536000"))
                 message["headers"] = response_headers
             await send(message)
 
-        with bind_context(ctx):
-            await self.app(scope, receive, send_wrapper)
+        with bind_context(context):
+            await self.app(scope, receive, send_with_headers)
 
 
-@lru_cache(maxsize=8)
-def _parse_policy(policy: str) -> RateLimitItem:
-    return parse(policy)
+@lru_cache(maxsize=16)
+def parse_policy(policy: str) -> tuple[int, int]:
+    m = _POLICY_RE.match(policy.strip())
+    if not m:
+        raise ValueError(f"Invalid rate limit policy: {policy!r}")
+    return int(m.group(1)), _PERIOD_SECONDS[m.group(2).lower().rstrip("s")]
 
 
 class RateLimitMiddleware:
-    """Per-client-IP rate limiting backed by in-process moving windows."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self._storage = MemoryStorage()
-        self._limiter = MovingWindowRateLimiter(self._storage)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not settings.RATE_LIMIT_ENABLED:
             await self.app(scope, receive, send)
             return
 
-        path = scope.get("path", "")
-        if scope.get("method") == "OPTIONS" or self._is_exempt(path):
+        path = scope["path"]
+        if scope["method"] == "OPTIONS" or self._is_exempt(path):
             await self.app(scope, receive, send)
             return
 
-        ctx = get_current_context()
-        client_ip = ctx.client_ip if ctx else "127.0.0.1"
-        item = _parse_policy(self._policy_for(path))
+        context = get_current_context()
+        client_ip = context.client_ip if context and context.client_ip else "unknown"
+        limit, window = parse_policy(self._policy_for(path))
+        window_start = int(time.time()) // window
+        key = f"rl:{self._bucket(path)}:{client_ip}:{window_start}"
 
-        if await self._limiter.hit(item, client_ip):
+        try:
+            redis = get_redis()
+            count = await redis.incr(key)
+            if count == 1:
+                await redis.expire(key, window)
+        except Exception:
             await self.app(scope, receive, send)
             return
 
-        stats = await self._limiter.get_window_stats(item, client_ip)
-        retry_after = max(1, int(stats.reset_time - time.time()))
+        if count <= limit:
+            await self.app(scope, receive, send)
+            return
+
+        reset_at = (window_start + 1) * window
+        retry_after = max(1, math.ceil(reset_at - time.time()))
         response = JSONResponse(
             status_code=429,
             content={
                 "detail": "Too many requests",
                 "error_code": "RATE_LIMITED",
                 "status_code": 429,
-                "request_id": ctx.request_id if ctx else None,
+                "request_id": context.request_id if context else None,
             },
-            headers={"Retry-After": str(retry_after)},
+            headers={
+                "Retry-After": str(retry_after),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": str(reset_at),
+            },
         )
         await response(scope, receive, send)
 
     @staticmethod
     def _is_exempt(path: str) -> bool:
         api = settings.API_V1_STR
-        return (
-            path.startswith("/health")
-            or path.startswith(f"{api}/health")
-            or path.startswith(f"{api}/docs")
-            or path in {f"{api}/redoc", f"{api}/openapi.json", "/"}
-        )
+        return path in {
+            "/", "/docs", "/redoc", "/openapi.json", "/health",
+            f"{api}/health", f"{api}/docs", f"{api}/redoc", f"{api}/openapi.json",
+        }
 
     @staticmethod
     def _policy_for(path: str) -> str:
@@ -145,3 +139,6 @@ class RateLimitMiddleware:
             return settings.RATE_LIMIT_REFRESH
         return settings.RATE_LIMIT_DEFAULT
 
+    @staticmethod
+    def _bucket(path: str) -> str:
+        return "auth" if path.startswith(f"{settings.API_V1_STR}/auth/") else "default"
