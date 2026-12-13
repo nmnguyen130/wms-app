@@ -30,6 +30,7 @@ class Permission(StrEnum):
     INVENTORY_READ = "inventory:read"
     INVENTORY_MOVE = "inventory:move"
     INVENTORY_ADJUST = "inventory:adjust"
+    INVENTORY_ADJUST_APPROVE = "inventory:adjust_approve"
     INVENTORY_COUNT = "inventory:count"
     WORK_READ = "work:read"
     WORK_ASSIGN = "work:assign"
@@ -152,6 +153,34 @@ class Principal:
 
 class PrincipalResolver(Protocol):
     async def __call__(self, db: AsyncSession, payload: TokenPayload) -> Principal: ...
+
+
+def has_warehouse_access(principal: Principal, warehouse_id: int) -> bool:
+    return bool(principal.warehouse_roles.get(warehouse_id))
+
+
+def has_warehouse_role(principal: Principal, warehouse_id: int, role: WarehouseRole) -> bool:
+    return role in principal.warehouse_roles.get(warehouse_id, frozenset())
+
+
+def enforce_warehouse_access(principal: Principal, warehouse_id: int) -> None:
+    if not has_warehouse_access(principal, warehouse_id):
+        raise ForbiddenError("Warehouse access required")
+
+
+def has_global_master_write(principal: Principal) -> bool:
+    if principal.is_system_admin:
+        return True
+    return any(
+        Permission.MASTER_DATA_WRITE in ROLE_PERMISSIONS[role]
+        for roles in principal.warehouse_roles.values()
+        for role in roles
+    )
+
+
+def enforce_global_master_write(principal: Principal) -> None:
+    if not has_global_master_write(principal):
+        raise ForbiddenError("Master data write privileges required")
 
 
 def has_warehouse_permission(

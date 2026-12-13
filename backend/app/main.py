@@ -11,6 +11,7 @@ from app.core.database import dispose_db
 from app.core.errors import register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.redis import close_redis, init_redis
+from app.modules.auth.service import resolve_principal
 from app.security.rbac import PrincipalResolver
 
 
@@ -37,7 +38,7 @@ def create_app(principal_resolver: PrincipalResolver | None = None) -> FastAPI:
         redoc_url=f"{prefix}/redoc" if docs_enabled else None,
         lifespan=lifespan,
     )
-    app.state.principal_resolver = principal_resolver
+    app.state.principal_resolver = principal_resolver or resolve_principal
 
     register_exception_handlers(app)
     app.add_middleware(RateLimitMiddleware)

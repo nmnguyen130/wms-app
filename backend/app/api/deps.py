@@ -11,8 +11,11 @@ from app.security.rbac import (
     Permission,
     Principal,
     PrincipalResolver,
+    enforce_global_master_write,
     enforce_system_admin,
+    enforce_warehouse_access,
     enforce_warehouse_permission,
+    has_warehouse_permission,
 )
 from app.security.tokens import decode_token
 
@@ -58,6 +61,39 @@ def require_warehouse_permission(permission: Permission):
         principal: Principal = Depends(get_current_principal),
     ) -> Principal:
         enforce_warehouse_permission(principal, warehouse_id, permission)
+        return principal
+
+    return Depends(_guard)
+
+
+def require_warehouse_access():
+    async def _guard(
+        warehouse_id: int,
+        principal: Principal = Depends(get_current_principal),
+    ) -> Principal:
+        enforce_warehouse_access(principal, warehouse_id)
+        return principal
+
+    return Depends(_guard)
+
+
+def require_global_master_write():
+    async def _guard(principal: Principal = Depends(get_current_principal)) -> Principal:
+        enforce_global_master_write(principal)
+        return principal
+
+    return Depends(_guard)
+
+
+def require_system_admin_or_warehouse_permission(permission: Permission):
+    async def _guard(
+        warehouse_id: int,
+        principal: Principal = Depends(get_current_principal),
+    ) -> Principal:
+        if not principal.is_system_admin and not has_warehouse_permission(
+            principal, warehouse_id, permission
+        ):
+            enforce_warehouse_permission(principal, warehouse_id, permission)
         return principal
 
     return Depends(_guard)
