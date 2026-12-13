@@ -1,68 +1,91 @@
-from collections.abc import AsyncGenerator
-from uuid import UUID
-
 import jwt
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import get_current_context
-from app.core.database import get_db, owner_session_factory, session_factory
-from app.core.exceptions import AppException
-from app.core.security import decode_token
-from app.modules.auth.model import User
-from app.security.permissions import Permission, enforce_permission, is_super_admin
+from app.core.database import get_db
+from app.core.errors import UnauthorizedError
+from app.security.rbac import (
+    Permission,
+    Principal,
+    PrincipalResolver,
+    enforce_system_admin,
+    enforce_warehouse_permission,
+)
+from app.security.tokens import decode_token
 
-bearer_scheme = HTTPBearer(auto_error=False)
+_bearer = HTTPBearer(auto_error=False)
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+async def get_current_principal(
+    request: Request,
     db: AsyncSession = Depends(get_db),
-) -> User:
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> Principal:
     if credentials is None:
-        raise AppException.unauthorized()
+        raise UnauthorizedError()
+
+    resolver: PrincipalResolver | None = getattr(request.app.state, "principal_resolver", None)
+    if resolver is None:
+        raise UnauthorizedError("Authentication service not configured")
 
     try:
         payload = decode_token(credentials.credentials)
-        user_id = UUID(payload["sub"])
-        token_version = int(payload["tv"])
-    except jwt.ExpiredSignatureError:
-        raise AppException.unauthorized(
-            "Access token has expired",
-            error_code="TOKEN_EXPIRED",
-        )
-    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
-        raise AppException.unauthorized("Invalid access token")
+    except jwt.ExpiredSignatureError as exc:
+        raise UnauthorizedError("Access token expired", "TOKEN_EXPIRED") from exc
+    except (ValueError, jwt.InvalidTokenError, KeyError) as exc:
+        raise UnauthorizedError("Invalid access token") from exc
 
-    user = await db.get(User, user_id)
-    if user is None or not user.is_active or user.token_version != token_version:
-        raise AppException.unauthorized("User is inactive or session invalidated")
-
-    context = get_current_context()
-    if context is not None:
-        context.user_id = user.id
-
-    return user
+    principal = await resolver(db, payload)
+    if (ctx := get_current_context()) is not None:
+        ctx.user_id = principal.id
+    return principal
 
 
-def require_permission(permission: Permission):
-    async def guard(current_user: User = Depends(get_current_user)) -> User:
-        enforce_permission(current_user.role, permission)
-        return current_user
+def require_system_admin():
+    async def _guard(principal: Principal = Depends(get_current_principal)) -> Principal:
+        enforce_system_admin(principal)
+        return principal
 
-    return guard
+    return Depends(_guard)
 
 
-async def get_db_for_user(
-    current_user: User = Depends(get_current_user),
-) -> AsyncGenerator[AsyncSession, None]:
-    """SUPER_ADMIN -> owner engine; others -> app engine."""
-    factory = owner_session_factory if is_super_admin(current_user.role) else session_factory
-    async with factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+def require_warehouse_permission(permission: Permission):
+    async def _guard(
+        warehouse_id: int,
+        principal: Principal = Depends(get_current_principal),
+    ) -> Principal:
+        enforce_warehouse_permission(principal, warehouse_id, permission)
+        return principal
+
+    return Depends(_guard)
+
+
+class PageParams(BaseModel):
+    page: int = Field(1, ge=1)
+    limit: int = Field(20, ge=1, le=100)
+
+    @property
+    def offset(self) -> int:
+        return (self.page - 1) * self.limit
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+
+
+def paginate[T](items: list[T], total: int, params: PageParams) -> Page[T]:
+    total_pages = (total + params.limit - 1) // params.limit if params.limit else 0
+    return Page(
+        items=items,
+        total=total,
+        page=params.page,
+        limit=params.limit,
+        total_pages=total_pages,
+    )

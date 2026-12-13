@@ -2,20 +2,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from uuid import UUID
 
 
 @dataclass(slots=True)
 class RequestContext:
     request_id: str
     client_ip: str | None = None
-    user_id: UUID | None = None
+    user_id: int | None = None
 
 
-_request_context: ContextVar[RequestContext | None] = ContextVar(
-    "request_context",
-    default=None,
-)
+_request_context: ContextVar[RequestContext | None] = ContextVar("request_context", default=None)
 
 
 def get_current_context() -> RequestContext | None:

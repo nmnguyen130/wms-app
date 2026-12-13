@@ -1,10 +1,3 @@
-"""${message}
-
-Revision ID: ${up_revision}
-Revises: ${down_revision | comma,n}
-Create Date: ${create_date}
-"""
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -22,4 +15,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    ${downgrades if downgrades else "pass"}
+    ${downgrades if upgrades else "pass"}

@@ -1,1 +1,0 @@
-"""Greenfield warehouse database."""
