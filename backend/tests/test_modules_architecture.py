@@ -17,7 +17,7 @@ from app.security.rbac import (
     has_warehouse_permission,
 )
 
-EXPECTED_P1_TABLES = {
+EXPECTED_TABLES = {
     # M1 Foundation + Audit
     "warehouses",
     "document_counters",
@@ -33,11 +33,14 @@ EXPECTED_P1_TABLES = {
     "partners",
     "lots",
     "locations",
+    "replenishment_rules",
     # M3 Inventory
     "stock_balances",
     "stock_ledger",
     "inventory_adjustments",
     "inventory_adjustment_lines",
+    "cycle_counts",
+    "cycle_count_lines",
     # M4 Work Engine
     "work_orders",
     "work_tasks",
@@ -53,6 +56,17 @@ EXPECTED_P1_TABLES = {
     "shipments",
     "packages",
     "package_items",
+    "delivery_trips",
+    "shipment_events",
+    # P2 Returns
+    "return_orders",
+    "return_order_lines",
+    # P2 & P3 Maintenance
+    "assets",
+    "asset_assignments",
+    "maintenance_plans",
+    "maintenance_orders",
+    "maintenance_order_parts",
 }
 
 EXPECTED_MODULES = (
@@ -62,18 +76,21 @@ EXPECTED_MODULES = (
     "inbound",
     "inventory",
     "locations",
+    "maintenance",
     "outbound",
     "partners",
+    "reports",
+    "returns",
     "warehouses",
     "work",
 )
 
 
-def test_all_29_p1_tables_discovered() -> None:
+def test_all_41_tables_discovered() -> None:
     discover_models()
     actual = set(Base.metadata.tables.keys())
-    assert actual == EXPECTED_P1_TABLES
-    assert len(actual) == 29
+    assert actual == EXPECTED_TABLES
+    assert len(actual) == 41
 
 
 def test_every_module_has_clean_structure() -> None:
@@ -172,16 +189,30 @@ def test_openapi_schema_builds_cleanly() -> None:
         "/api/v1/warehouses/{warehouse_id}/purchase-orders/{po_id}/issue",
         "/api/v1/warehouses/{warehouse_id}/sales-orders/{so_id}/confirm",
         "/api/v1/warehouses/{warehouse_id}/shipments/{shipment_id}/dispatch",
+        "/api/v1/warehouses/{warehouse_id}/replenishment/run",
+        "/api/v1/warehouses/{warehouse_id}/cycle-counts/{count_id}/complete",
+        "/api/v1/warehouses/{warehouse_id}/returns/{return_id}/approve",
+        "/api/v1/warehouses/{warehouse_id}/delivery-trips/{trip_id}/depart",
+        "/api/v1/warehouses/{warehouse_id}/assets/{asset_id}/assign",
+        "/api/v1/warehouses/{warehouse_id}/maintenance-plans/generate-due",
+        "/api/v1/warehouses/{warehouse_id}/maintenance-orders/{order_id}/verify",
+        "/api/v1/warehouses/{warehouse_id}/reports/work-overdue",
+        "/api/v1/warehouses/{warehouse_id}/reports/lot-trace",
+        "/api/v1/warehouses/{warehouse_id}/reports/maintenance-downtime",
     ):
         assert expected_path in paths, f"Missing OpenAPI path {expected_path}"
 
 
-def test_phase1_rbac_extensions() -> None:
+def test_rbac_extensions() -> None:
     wm = Principal(id=1, warehouse_roles={1: frozenset({WarehouseRole.WAREHOUSE_MANAGER})})
+    sup = Principal(id=4, warehouse_roles={1: frozenset({WarehouseRole.SUPERVISOR})})
     inv = Principal(id=2, warehouse_roles={1: frozenset({WarehouseRole.INVENTORY_CONTROLLER})})
     viewer = Principal(id=3, warehouse_roles={1: frozenset({WarehouseRole.VIEWER})})
 
     assert has_warehouse_permission(wm, 1, Permission.INVENTORY_ADJUST_APPROVE) is True
+    assert has_warehouse_permission(wm, 1, Permission.MAINTENANCE_APPROVE) is True
+    assert has_warehouse_permission(sup, 1, Permission.MAINTENANCE_APPROVE) is False
+    assert has_warehouse_permission(sup, 1, Permission.MAINTENANCE_VERIFY) is True
     assert has_warehouse_permission(inv, 1, Permission.INVENTORY_ADJUST_APPROVE) is False
     assert has_warehouse_permission(inv, 1, Permission.INVENTORY_ADJUST) is True
 

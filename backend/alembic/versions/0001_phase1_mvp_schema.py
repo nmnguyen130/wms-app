@@ -21,14 +21,21 @@ _UPDATED_AT_TABLES = (
     "products",
     "partners",
     "locations",
+    "replenishment_rules",
     "purchase_orders",
     "receipts",
     "sales_orders",
     "shipments",
+    "delivery_trips",
     "stock_balances",
     "inventory_adjustments",
+    "cycle_counts",
     "work_orders",
     "operation_exceptions",
+    "return_orders",
+    "assets",
+    "maintenance_plans",
+    "maintenance_orders",
 )
 
 _DRAFT_DELETE_TABLES = (
@@ -47,13 +54,54 @@ _FORBID_DELETE_TABLES = (
     "partners",
     "lots",
     "locations",
+    "replenishment_rules",
     "receipts",
     "shipments",
     "packages",
+    "delivery_trips",
     "stock_balances",
+    "cycle_counts",
     "work_orders",
     "work_tasks",
     "operation_exceptions",
+    "return_orders",
+    "assets",
+    "asset_assignments",
+    "maintenance_plans",
+    "maintenance_orders",
+)
+
+_RLS_WAREHOUSE_TABLES = (
+    "document_counters",
+    "locations",
+    "replenishment_rules",
+    "purchase_orders",
+    "purchase_order_lines",
+    "receipts",
+    "receipt_lines",
+    "sales_orders",
+    "sales_order_lines",
+    "shipments",
+    "packages",
+    "package_items",
+    "delivery_trips",
+    "shipment_events",
+    "stock_balances",
+    "stock_ledger",
+    "inventory_adjustments",
+    "inventory_adjustment_lines",
+    "cycle_counts",
+    "cycle_count_lines",
+    "work_orders",
+    "work_tasks",
+    "operation_exceptions",
+    "return_orders",
+    "return_order_lines",
+    "assets",
+    "asset_assignments",
+    "maintenance_plans",
+    "maintenance_orders",
+    "maintenance_order_parts",
 )
 
 
@@ -119,7 +167,7 @@ def upgrade() -> None:
             "FOR EACH ROW EXECUTE FUNCTION set_updated_at();"
         )
 
-    for tbl in ("stock_ledger", "audit_logs"):
+    for tbl in ("stock_ledger", "audit_logs", "shipment_events"):
         op.execute(
             f"CREATE TRIGGER trg_{tbl}_append_only BEFORE UPDATE OR DELETE ON {tbl} "
             "FOR EACH ROW EXECUTE FUNCTION forbid_update_delete();"
@@ -304,6 +352,10 @@ def upgrade() -> None:
         CREATE TRIGGER trg_stock_balances_lot_req BEFORE INSERT OR UPDATE ON stock_balances
         FOR EACH ROW EXECUTE FUNCTION lot_required();
         """,
+        """
+        CREATE TRIGGER trg_return_order_lines_lot_req BEFORE INSERT OR UPDATE ON return_order_lines
+        FOR EACH ROW EXECUTE FUNCTION lot_required();
+        """,
     )
 
     # 4. Views (Section 3.11)
@@ -330,7 +382,52 @@ def upgrade() -> None:
         WHERE wo.status IN ('ASSIGNED','IN_PROGRESS')
         GROUP BY wo.warehouse_id, wo.assigned_to;
         """,
+        """
+        CREATE VIEW v_work_overdue AS
+        SELECT wo.id AS work_order_id, wo.warehouse_id, wo.code, wo.work_type, wo.status,
+               wo.priority, wo.assigned_to, wo.due_at,
+               EXTRACT(EPOCH FROM (now() - wo.due_at)) / 3600.0 AS overdue_hours
+        FROM work_orders wo
+        WHERE wo.status IN ('OPEN','ASSIGNED','IN_PROGRESS','PENDING_REVIEW')
+          AND wo.due_at IS NOT NULL
+          AND wo.due_at < now();
+        """,
+        """
+        CREATE VIEW v_lot_trace AS
+        SELECT sl.id AS ledger_id, sl.txn_id, sl.warehouse_id, sl.product_id,
+               p.sku, p.name AS product_name,
+               sl.lot_id, lo.lot_number, lo.expiry_date,
+               sl.location_id, loc.code AS location_code,
+               sl.stock_status, sl.qty_change, sl.balance_after,
+               sl.movement_type, sl.source_type, sl.source_id, sl.source_code,
+               sl.reason_code, sl.performed_by, u.full_name AS performed_by_name,
+               sl.note, sl.created_at
+        FROM stock_ledger sl
+        JOIN products p ON p.id = sl.product_id
+        JOIN locations loc ON loc.id = sl.location_id
+        JOIN users u ON u.id = sl.performed_by
+        LEFT JOIN lots lo ON lo.id = sl.lot_id;
+        """,
     )
+
+    # 4b. Row-Level Security policies (enabled in production via non-superuser app role)
+    for tbl in _RLS_WAREHOUSE_TABLES:
+        op.execute(
+            f"""
+            CREATE POLICY wms_wh_isolation ON {tbl}
+            USING (
+                current_setting('app.is_system_admin', true) = 'true'
+                OR warehouse_id = ANY(
+                    COALESCE(
+                        string_to_array(
+                            nullif(current_setting('app.warehouse_ids', true), ''), ','
+                        )::bigint[],
+                        ARRAY[]::bigint[]
+                    )
+                )
+            );
+            """
+        )
 
     # 5. Seed system service account + base UOMs
     _exec_all(
@@ -356,6 +453,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     discover_models()
     _exec_all(
+        "DROP VIEW IF EXISTS v_lot_trace;",
+        "DROP VIEW IF EXISTS v_work_overdue;",
         "DROP VIEW IF EXISTS v_user_workload;",
         "DROP VIEW IF EXISTS v_stock_available;",
     )

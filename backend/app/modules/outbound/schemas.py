@@ -95,6 +95,8 @@ class ShipmentRead(BaseModel):
     status: str
     staging_location_id: int
     carrier_id: int | None
+    delivery_trip_id: int | None
+    stop_sequence: int | None
     tracking_number: str | None
     created_by: int
     shipped_by: int | None
@@ -176,5 +178,90 @@ class FailShipmentRequest(BaseModel):
 
 
 class RedispatchShipmentRequest(BaseModel):
-    carrier_id: int
+    carrier_id: int | None = None
     tracking_number: str | None = Field(None, min_length=1, max_length=128)
+    delivery_trip_id: int | None = None
+    stop_sequence: int | None = Field(None, ge=1)
+
+
+# --- Delivery Trips & Shipment Events (Phase 2) ---
+
+ShipmentEventType = Literal[
+    "PICKED_UP",
+    "IN_TRANSIT",
+    "OUT_FOR_DELIVERY",
+    "DELIVERED",
+    "DELIVERY_ATTEMPT_FAILED",
+    "EXCEPTION",
+    "OTHER",
+]
+ShipmentEventSource = Literal["MANUAL", "CARRIER_API"]
+
+
+class DeliveryTripCreate(BaseModel):
+    vehicle_asset_id: int
+    driver_user_id: int
+    planned_date: date
+    note: str | None = None
+
+
+class DeliveryTripUpdate(BaseModel):
+    vehicle_asset_id: int | None = None
+    driver_user_id: int | None = None
+    planned_date: date | None = None
+    note: str | None = None
+
+
+class DeliveryTripAttachShipmentRequest(BaseModel):
+    shipment_id: int
+    stop_sequence: int = Field(..., ge=1)
+
+
+class DeliveryTripRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    warehouse_id: int
+    code: str
+    status: str
+    vehicle_asset_id: int
+    driver_user_id: int
+    planned_date: date
+    departed_at: datetime | None
+    completed_at: datetime | None
+    created_by: int
+    note: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeliveryTripDetailRead(DeliveryTripRead):
+    shipments: list[ShipmentRead] = Field(default_factory=list)
+
+
+class ShipmentEventCreate(BaseModel):
+    event_type: ShipmentEventType
+    location_text: str | None = None
+    description: str | None = None
+    occurred_at: datetime | None = None
+    source: ShipmentEventSource = "MANUAL"
+
+
+class ShipmentEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    warehouse_id: int
+    shipment_id: int
+    event_type: str
+    location_text: str | None
+    description: str | None
+    occurred_at: datetime
+    source: str
+    recorded_by: int | None
+    created_at: datetime
+
+
+class ReturnFailedShipmentRequest(BaseModel):
+    return_location_id: int
+    note: str | None = None

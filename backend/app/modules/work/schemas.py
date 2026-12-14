@@ -59,6 +59,7 @@ class WorkTaskRead(BaseModel):
     skip_reason: str | None
     receipt_line_id: int | None
     sales_order_line_id: int | None
+    return_line_id: int | None
     created_at: datetime
 
 
@@ -74,6 +75,8 @@ class WorkOrderRead(BaseModel):
     receipt_id: int | None
     sales_order_id: int | None
     shipment_id: int | None
+    return_order_id: int | None
+    cycle_count_id: int | None
     requires_review: bool
     created_by: int
     assigned_to: int | None

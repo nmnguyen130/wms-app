@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.modules.audit.service import record_audit
 from app.modules.inventory.models import StockBalance
-from app.modules.inventory.services import (
+from app.modules.inventory.services.ledger import (
     LedgerEntryInput,
     ensure_balance,
     post_ledger_entries,
@@ -46,9 +46,33 @@ async def add_work_task(
     expected_qty: Decimal,
     receipt_line_id: int | None = None,
     sales_order_line_id: int | None = None,
+    return_line_id: int | None = None,
 ) -> WorkTask:
     if work_order.work_type not in _TASK_BASED_TYPES:
         raise BadRequestError(f"Work order type {work_order.work_type} does not support tasks")
+
+    locked_count = (
+        await db.execute(
+            text(
+                """
+                SELECT 1
+                FROM stock_balances b
+                JOIN cycle_count_lines c
+                  ON c.location_id = b.location_id
+                 AND c.product_id = b.product_id
+                 AND c.lot_id IS NOT DISTINCT FROM b.lot_id
+                 AND c.status <> 'ACCEPTED'
+                WHERE b.id = :bal_id
+                LIMIT 1
+                """
+            ),
+            {"bal_id": source_balance_id},
+        )
+    ).scalar_one_or_none()
+    if locked_count is not None:
+        raise ConflictError(
+            f"Source balance {source_balance_id} is locked by an active cycle count"
+        )
 
     await reserve_balance(db, source_balance_id, expected_qty)
     max_line = (
@@ -67,6 +91,7 @@ async def add_work_task(
         expected_qty=expected_qty,
         receipt_line_id=receipt_line_id,
         sales_order_line_id=sales_order_line_id,
+        return_line_id=return_line_id,
     )
     db.add(task)
     await db.flush()

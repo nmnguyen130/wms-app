@@ -62,6 +62,8 @@ async def list_work_orders_endpoint(
     receipt_id: int | None = Query(None),
     sales_order_id: int | None = Query(None),
     shipment_id: int | None = Query(None),
+    return_order_id: int | None = Query(None),
+    cycle_count_id: int | None = Query(None),
     params: PageParams = Depends(),
     _principal: Principal = require_warehouse_permission(Permission.WORK_READ),
     db: AsyncSession = Depends(get_db),
@@ -78,6 +80,8 @@ async def list_work_orders_endpoint(
         receipt_id=receipt_id,
         sales_order_id=sales_order_id,
         shipment_id=shipment_id,
+        return_order_id=return_order_id,
+        cycle_count_id=cycle_count_id,
     )
 
 

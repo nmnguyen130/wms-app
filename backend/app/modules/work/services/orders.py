@@ -7,7 +7,7 @@ from app.api.deps import Page, PageParams, paginate
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.modules.audit.service import record_audit
 from app.modules.auth.service import load_user_warehouse_roles
-from app.modules.inventory.services import ensure_balance, release_reservation
+from app.modules.inventory.services.ledger import ensure_balance, release_reservation
 from app.modules.locations.service import get_location
 from app.modules.warehouses.service import get_warehouse, next_doc_code
 from app.modules.work.models import OperationException, WorkOrder, WorkTask
@@ -54,6 +54,8 @@ async def create_work_order(
     receipt_id: int | None = None,
     sales_order_id: int | None = None,
     shipment_id: int | None = None,
+    return_order_id: int | None = None,
+    cycle_count_id: int | None = None,
     due_at: datetime | None = None,
     assigned_to: int | None = None,
     auto_start: bool = False,
@@ -84,6 +86,8 @@ async def create_work_order(
         receipt_id=receipt_id,
         sales_order_id=sales_order_id,
         shipment_id=shipment_id,
+        return_order_id=return_order_id,
+        cycle_count_id=cycle_count_id,
         requires_review=requires_review,
         created_by=created_by,
         assigned_to=assigned_to,
@@ -160,6 +164,8 @@ async def list_work_orders(
     receipt_id: int | None = None,
     sales_order_id: int | None = None,
     shipment_id: int | None = None,
+    return_order_id: int | None = None,
+    cycle_count_id: int | None = None,
 ) -> Page[WorkOrderRead]:
     stmt = select(WorkOrder).where(WorkOrder.warehouse_id == warehouse_id)
     if work_type is not None:
@@ -181,6 +187,10 @@ async def list_work_orders(
         stmt = stmt.where(WorkOrder.sales_order_id == sales_order_id)
     if shipment_id is not None:
         stmt = stmt.where(WorkOrder.shipment_id == shipment_id)
+    if return_order_id is not None:
+        stmt = stmt.where(WorkOrder.return_order_id == return_order_id)
+    if cycle_count_id is not None:
+        stmt = stmt.where(WorkOrder.cycle_count_id == cycle_count_id)
 
     total = int((await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one())
     rows = (

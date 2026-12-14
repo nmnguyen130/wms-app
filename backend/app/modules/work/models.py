@@ -45,6 +45,18 @@ class WorkOrder(Base, TimestampMixin):
             ondelete="RESTRICT",
             name="fk_work_orders_shipment",
         ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "return_order_id"],
+            ["return_orders.warehouse_id", "return_orders.id"],
+            ondelete="RESTRICT",
+            name="fk_work_orders_return_order",
+        ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "cycle_count_id"],
+            ["cycle_counts.warehouse_id", "cycle_counts.id"],
+            ondelete="RESTRICT",
+            name="fk_work_orders_cycle_count",
+        ),
         CheckConstraint(
             "work_type IN ('RECEIVE','QC','PUTAWAY','PICK','PACK',"
             "'DISPATCH','MOVE','REPLENISH','COUNT')",
@@ -56,18 +68,20 @@ class WorkOrder(Base, TimestampMixin):
         ),
         CheckConstraint("priority BETWEEN 1 AND 10", name="ck_work_orders_priority"),
         CheckConstraint(
-            "num_nonnulls(receipt_id, sales_order_id, shipment_id) "
+            "num_nonnulls(receipt_id, sales_order_id, shipment_id, "
+            "return_order_id, cycle_count_id) "
             "= CASE WHEN work_type IN ('MOVE','REPLENISH') THEN 0 ELSE 1 END",
             name="ck_work_orders_doc_count",
         ),
         CheckConstraint(
             "CASE work_type "
-            "WHEN 'RECEIVE' THEN receipt_id IS NOT NULL "
+            "WHEN 'RECEIVE' THEN receipt_id IS NOT NULL OR return_order_id IS NOT NULL "
             "WHEN 'QC' THEN receipt_id IS NOT NULL "
-            "WHEN 'PUTAWAY' THEN receipt_id IS NOT NULL "
-            "WHEN 'PICK' THEN sales_order_id IS NOT NULL "
+            "WHEN 'PUTAWAY' THEN receipt_id IS NOT NULL OR return_order_id IS NOT NULL "
+            "WHEN 'PICK' THEN sales_order_id IS NOT NULL OR return_order_id IS NOT NULL "
             "WHEN 'PACK' THEN sales_order_id IS NOT NULL "
-            "WHEN 'DISPATCH' THEN shipment_id IS NOT NULL "
+            "WHEN 'DISPATCH' THEN shipment_id IS NOT NULL OR return_order_id IS NOT NULL "
+            "WHEN 'COUNT' THEN cycle_count_id IS NOT NULL "
             "ELSE true END",
             name="ck_work_orders_doc_type",
         ),
@@ -134,6 +148,16 @@ class WorkOrder(Base, TimestampMixin):
         Index(
             "ix_work_orders_shipment_id", "shipment_id", postgresql_where="shipment_id IS NOT NULL"
         ),
+        Index(
+            "ix_work_orders_return_order_id",
+            "return_order_id",
+            postgresql_where="return_order_id IS NOT NULL",
+        ),
+        Index(
+            "ix_work_orders_cycle_count_id",
+            "cycle_count_id",
+            postgresql_where="cycle_count_id IS NOT NULL",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -147,6 +171,8 @@ class WorkOrder(Base, TimestampMixin):
     receipt_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     sales_order_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     shipment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    return_order_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    cycle_count_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     requires_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_by: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
@@ -214,6 +240,12 @@ class WorkTask(Base, CreatedAtMixin):
             ondelete="RESTRICT",
             name="fk_work_tasks_so_line",
         ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "return_line_id"],
+            ["return_order_lines.warehouse_id", "return_order_lines.id"],
+            ondelete="RESTRICT",
+            name="fk_work_tasks_return_line",
+        ),
         CheckConstraint("line_no >= 1", name="ck_work_tasks_line_no"),
         CheckConstraint("expected_qty > 0", name="ck_work_tasks_expected_qty"),
         CheckConstraint("actual_qty IS NULL OR actual_qty >= 0", name="ck_work_tasks_actual_qty"),
@@ -222,7 +254,7 @@ class WorkTask(Base, CreatedAtMixin):
             name="ck_work_tasks_status",
         ),
         CheckConstraint(
-            "num_nonnulls(receipt_line_id, sales_order_line_id) <= 1",
+            "num_nonnulls(receipt_line_id, sales_order_line_id, return_line_id) <= 1",
             name="ck_work_tasks_doc_line",
         ),
         CheckConstraint(
@@ -260,6 +292,11 @@ class WorkTask(Base, CreatedAtMixin):
             "receipt_line_id",
             postgresql_where="receipt_line_id IS NOT NULL",
         ),
+        Index(
+            "ix_work_tasks_return_line",
+            "return_line_id",
+            postgresql_where="return_line_id IS NOT NULL",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -279,6 +316,7 @@ class WorkTask(Base, CreatedAtMixin):
     skip_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     receipt_line_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     sales_order_line_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    return_line_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class OperationException(Base, TimestampMixin):

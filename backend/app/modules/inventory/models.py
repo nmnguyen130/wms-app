@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -6,12 +6,15 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
 )
@@ -159,6 +162,12 @@ class InventoryAdjustment(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("warehouse_id", "id", name="uq_inv_adj_wh_id"),
         UniqueConstraint("warehouse_id", "code", name="uq_inv_adj_wh_code"),
+        ForeignKeyConstraint(
+            ["warehouse_id", "cycle_count_id"],
+            ["cycle_counts.warehouse_id", "cycle_counts.id"],
+            ondelete="RESTRICT",
+            name="fk_inv_adj_cycle_count",
+        ),
         CheckConstraint(
             "status IN ('DRAFT','PENDING_APPROVAL','POSTED','REJECTED','CANCELLED')",
             name="ck_inv_adj_status",
@@ -182,6 +191,11 @@ class InventoryAdjustment(Base, TimestampMixin):
             name="ck_inv_adj_rejected",
         ),
         Index("ix_inv_adj_wh_status", "warehouse_id", "status"),
+        Index(
+            "ix_inv_adj_cycle_count",
+            "cycle_count_id",
+            postgresql_where="cycle_count_id IS NOT NULL",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -191,6 +205,7 @@ class InventoryAdjustment(Base, TimestampMixin):
     code: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="DRAFT")
     reason_code: Mapped[str] = mapped_column(Text, nullable=False)
+    cycle_count_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[int] = mapped_column(
@@ -246,4 +261,147 @@ class InventoryAdjustmentLine(Base, CreatedAtMixin):
     lot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     stock_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="AVAILABLE")
     qty_delta: Mapped[Decimal] = mapped_column(Qty, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ReplenishmentRule(Base, TimestampMixin):
+    __tablename__ = "replenishment_rules"
+    __table_args__ = (
+        UniqueConstraint("location_id", "product_id", name="uq_replenish_loc_prod"),
+        ForeignKeyConstraint(
+            ["warehouse_id", "location_id"],
+            ["locations.warehouse_id", "locations.id"],
+            ondelete="RESTRICT",
+            name="fk_replenish_location",
+        ),
+        CheckConstraint("min_qty >= 0", name="ck_replenish_min_qty"),
+        CheckConstraint("target_qty > min_qty", name="ck_replenish_target_qty"),
+        Index("ix_replenish_wh_active", "warehouse_id", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False
+    )
+    location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("products.id", ondelete="RESTRICT"), nullable=False
+    )
+    min_qty: Mapped[Decimal] = mapped_column(Qty, nullable=False)
+    target_qty: Mapped[Decimal] = mapped_column(Qty, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+
+
+class CycleCount(Base, TimestampMixin):
+    __tablename__ = "cycle_counts"
+    __table_args__ = (
+        UniqueConstraint("warehouse_id", "id", name="uq_cycle_counts_wh_id"),
+        UniqueConstraint("warehouse_id", "code", name="uq_cycle_counts_wh_code"),
+        CheckConstraint(
+            "count_type IN ('CYCLE','FULL','SPOT')",
+            name="ck_cycle_counts_type",
+        ),
+        CheckConstraint(
+            "status IN ('PLANNED','COUNTING','RECONCILING','COMPLETED','CANCELLED')",
+            name="ck_cycle_counts_status",
+        ),
+        Index("ix_cycle_counts_wh_status", "warehouse_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    count_type: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PLANNED")
+    planned_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    blind_count: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CycleCountLine(Base, CreatedAtMixin):
+    __tablename__ = "cycle_count_lines"
+    __table_args__ = (
+        UniqueConstraint(
+            "cycle_count_id",
+            "location_id",
+            "product_id",
+            "lot_id",
+            "stock_status",
+            name="uq_cycle_count_lines_key",
+            postgresql_nulls_not_distinct=True,
+        ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "cycle_count_id"],
+            ["cycle_counts.warehouse_id", "cycle_counts.id"],
+            ondelete="CASCADE",
+            name="fk_cycle_count_lines_header",
+        ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "location_id"],
+            ["locations.warehouse_id", "locations.id"],
+            ondelete="RESTRICT",
+            name="fk_cycle_count_lines_location",
+        ),
+        ForeignKeyConstraint(
+            ["product_id", "lot_id"],
+            ["lots.product_id", "lots.id"],
+            ondelete="RESTRICT",
+            name="fk_cycle_count_lines_lot",
+        ),
+        CheckConstraint(
+            "stock_status IN ('AVAILABLE','QC_HOLD','QUARANTINE','DAMAGED')",
+            name="ck_cycle_count_lines_stock_status",
+        ),
+        CheckConstraint("system_qty >= 0", name="ck_cycle_count_lines_sys_qty"),
+        CheckConstraint(
+            "counted_qty IS NULL OR counted_qty >= 0",
+            name="ck_cycle_count_lines_cnt_qty",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING','COUNTED','RECOUNT','ACCEPTED')",
+            name="ck_cycle_count_lines_status",
+        ),
+        CheckConstraint(
+            "status = 'PENDING' OR counted_qty IS NOT NULL",
+            name="ck_cycle_count_lines_counted_req",
+        ),
+        CheckConstraint(
+            "status NOT IN ('COUNTED','ACCEPTED') OR "
+            "(counted_by IS NOT NULL AND counted_at IS NOT NULL)",
+            name="ck_cycle_count_lines_actor",
+        ),
+        Index(
+            "ix_cycle_count_lines_lock",
+            "location_id",
+            "product_id",
+            postgresql_where="status <> 'ACCEPTED'",
+        ),
+        Index("ix_cycle_count_lines_header", "cycle_count_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    cycle_count_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    product_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("products.id", ondelete="RESTRICT"), nullable=False
+    )
+    lot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    stock_status: Mapped[str] = mapped_column(Text, nullable=False, server_default="AVAILABLE")
+    system_qty: Mapped[Decimal] = mapped_column(Qty, nullable=False)
+    counted_qty: Mapped[Decimal | None] = mapped_column(Qty, nullable=True)
+    variance_qty: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 4), Computed("counted_qty - system_qty", persisted=True), nullable=True
+    )
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PENDING")
+    counted_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    counted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

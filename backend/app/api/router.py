@@ -7,8 +7,11 @@ from app.modules.catalog.router import router as catalog_router
 from app.modules.inbound.router import router as inbound_router
 from app.modules.inventory.router import router as inventory_router
 from app.modules.locations.router import router as locations_router
+from app.modules.maintenance.router import router as maintenance_router
 from app.modules.outbound.router import router as outbound_router
 from app.modules.partners.router import router as partners_router
+from app.modules.reports.router import router as reports_router
+from app.modules.returns.router import router as returns_router
 from app.modules.warehouses.router import router as warehouses_router
 from app.modules.work.router import router as work_router
 
@@ -24,3 +27,6 @@ api_router.include_router(inventory_router)
 api_router.include_router(work_router)
 api_router.include_router(inbound_router)
 api_router.include_router(outbound_router)
+api_router.include_router(returns_router)
+api_router.include_router(maintenance_router)
+api_router.include_router(reports_router)

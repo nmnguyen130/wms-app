@@ -15,10 +15,12 @@ from app.modules.inventory.services import (
 )
 from app.modules.locations.service import get_location
 from app.modules.outbound.models import (
+    DeliveryTrip,
     Package,
     PackageItem,
     SalesOrderLine,
     Shipment,
+    ShipmentEvent,
 )
 from app.modules.outbound.schemas import (
     AssignCarrierRequest,
@@ -29,12 +31,16 @@ from app.modules.outbound.schemas import (
     PackageItemRead,
     PackageRead,
     RedispatchShipmentRequest,
+    ReturnFailedShipmentRequest,
     ShipmentCreate,
     ShipmentDetailRead,
+    ShipmentEventCreate,
+    ShipmentEventRead,
     ShipmentRead,
 )
 from app.modules.outbound.services.sales_orders import get_so, get_so_lines
 from app.modules.partners.service import get_partner
+from app.modules.returns.models import ReturnOrder, ReturnOrderLine
 from app.modules.warehouses.service import next_doc_code
 from app.modules.work.models import WorkOrder
 from app.modules.work.services import create_exception_record, create_work_order
@@ -392,6 +398,8 @@ async def assign_carrier(
     shp = await _get_shipment(db, warehouse_id, shipment_id, lock=True)
     if shp.status not in ("PACKING", "PACKED"):
         raise ConflictError(f"Cannot assign carrier in status {shp.status}")
+    if shp.delivery_trip_id is not None:
+        raise ConflictError("Shipment is assigned to a delivery trip (carrier XOR trip)")
     carrier = await get_partner(db, data.carrier_id)
     if not carrier.is_carrier or not carrier.is_active:
         raise BadRequestError("Partner is not an active carrier")
@@ -417,8 +425,10 @@ async def dispatch_shipment(
     shp = await _get_shipment(db, warehouse_id, shipment_id, lock=True)
     if shp.status != "PACKED":
         raise ConflictError(f"Cannot dispatch shipment in status {shp.status}")
-    if shp.carrier_id is None:
-        raise BadRequestError("Carrier must be assigned before dispatch")
+    if (shp.carrier_id is None) == (shp.delivery_trip_id is None):
+        raise BadRequestError(
+            "Exactly one of carrier or delivery_trip must be assigned before dispatch"
+        )
 
     so = await get_so(db, warehouse_id, shp.sales_order_id, lock=True)
     items = (
@@ -536,6 +546,18 @@ async def dispatch_shipment(
     dispatch_wo.completed_at = now
     dispatch_wo.status = "COMPLETED"
 
+    db.add(
+        ShipmentEvent(
+            warehouse_id=warehouse_id,
+            shipment_id=shp.id,
+            event_type="PICKED_UP",
+            description=f"Shipment {shp.code} dispatched",
+            occurred_at=now,
+            source="MANUAL",
+            recorded_by=actor_id,
+        )
+    )
+
     await db.flush()
     await record_audit(
         db,
@@ -561,10 +583,22 @@ async def mark_shipment_delivered(
     if shp.status != "SHIPPED":
         raise ConflictError(f"Cannot mark shipment DELIVERED from status {shp.status}")
 
+    now = datetime.now(UTC)
     shp.status = "DELIVERED"
-    shp.delivered_at = datetime.now(UTC)
+    shp.delivered_at = now
     shp.delivered_to_name = data.delivered_to_name
     shp.pod_ref = data.pod_ref
+    db.add(
+        ShipmentEvent(
+            warehouse_id=warehouse_id,
+            shipment_id=shp.id,
+            event_type="DELIVERED",
+            description=f"Delivered to {data.delivered_to_name or 'recipient'}",
+            occurred_at=now,
+            source="MANUAL",
+            recorded_by=actor_id,
+        )
+    )
     await db.flush()
 
     so = await get_so(db, warehouse_id, shp.sales_order_id, lock=True)
@@ -606,8 +640,20 @@ async def mark_shipment_failed(
     if shp.status != "SHIPPED":
         raise ConflictError(f"Cannot mark shipment FAILED from status {shp.status}")
 
+    now = datetime.now(UTC)
     shp.status = "FAILED"
     shp.failure_reason = failure_reason.strip()
+    db.add(
+        ShipmentEvent(
+            warehouse_id=warehouse_id,
+            shipment_id=shp.id,
+            event_type="DELIVERY_ATTEMPT_FAILED",
+            description=shp.failure_reason,
+            occurred_at=now,
+            source="MANUAL",
+            recorded_by=actor_id,
+        )
+    )
     await create_exception_record(
         db,
         warehouse_id=warehouse_id,
@@ -641,15 +687,48 @@ async def redispatch_shipment(
     shp = await _get_shipment(db, warehouse_id, shipment_id, lock=True)
     if shp.status != "FAILED":
         raise ConflictError("Only FAILED shipments can be redispatched")
-    carrier = await get_partner(db, data.carrier_id)
-    if not carrier.is_carrier or not carrier.is_active:
-        raise BadRequestError("Partner is not an active carrier")
+    if (data.carrier_id is None) == (data.delivery_trip_id is None):
+        raise BadRequestError("Provide exactly one of carrier_id or delivery_trip_id")
 
-    shp.carrier_id = carrier.id
-    shp.tracking_number = data.tracking_number
+    if data.carrier_id is not None:
+        carrier = await get_partner(db, data.carrier_id)
+        if not carrier.is_carrier or not carrier.is_active:
+            raise BadRequestError("Partner is not an active carrier")
+        shp.carrier_id = carrier.id
+        shp.tracking_number = data.tracking_number
+        shp.delivery_trip_id = None
+        shp.stop_sequence = None
+    else:
+        trip = (
+            await db.execute(
+                select(DeliveryTrip).where(
+                    DeliveryTrip.warehouse_id == warehouse_id,
+                    DeliveryTrip.id == data.delivery_trip_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if trip is None or trip.status not in ("PLANNED", "LOADING"):
+            raise ConflictError("Target delivery trip not found or not in PLANNED/LOADING")
+        shp.carrier_id = None
+        shp.tracking_number = None
+        shp.delivery_trip_id = trip.id
+        shp.stop_sequence = data.stop_sequence or 1
+
+    now = datetime.now(UTC)
     shp.status = "SHIPPED"
-    shp.shipped_at = datetime.now(UTC)
+    shp.shipped_at = now
     shp.shipped_by = actor_id
+    db.add(
+        ShipmentEvent(
+            warehouse_id=warehouse_id,
+            shipment_id=shp.id,
+            event_type="PICKED_UP",
+            description=f"Redispatched {shp.code}",
+            occurred_at=now,
+            source="MANUAL",
+            recorded_by=actor_id,
+        )
+    )
     await db.flush()
     await record_audit(
         db,
@@ -660,7 +739,132 @@ async def redispatch_shipment(
         warehouse_id=warehouse_id,
         from_status="FAILED",
         to_status="SHIPPED",
-        details={"carrier_id": carrier.id, "tracking_number": data.tracking_number},
+        details={
+            "carrier_id": shp.carrier_id,
+            "delivery_trip_id": shp.delivery_trip_id,
+            "tracking_number": shp.tracking_number,
+        },
+    )
+    return await get_shipment_detail(db, warehouse_id, shp.id)
+
+
+async def list_shipment_events(
+    db: AsyncSession, warehouse_id: int, shipment_id: int
+) -> list[ShipmentEventRead]:
+    await _get_shipment(db, warehouse_id, shipment_id)
+    rows = (
+        (
+            await db.execute(
+                select(ShipmentEvent)
+                .where(
+                    ShipmentEvent.warehouse_id == warehouse_id,
+                    ShipmentEvent.shipment_id == shipment_id,
+                )
+                .order_by(ShipmentEvent.occurred_at.asc(), ShipmentEvent.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [ShipmentEventRead.model_validate(r) for r in rows]
+
+
+async def record_shipment_event(
+    db: AsyncSession,
+    warehouse_id: int,
+    shipment_id: int,
+    data: ShipmentEventCreate,
+    actor_id: int,
+) -> ShipmentEventRead:
+    shp = await _get_shipment(db, warehouse_id, shipment_id)
+    ev = ShipmentEvent(
+        warehouse_id=warehouse_id,
+        shipment_id=shp.id,
+        event_type=data.event_type,
+        location_text=data.location_text,
+        description=data.description,
+        occurred_at=data.occurred_at or datetime.now(UTC),
+        source=data.source,
+        recorded_by=actor_id,
+    )
+    db.add(ev)
+    await db.flush()
+    await db.refresh(ev)
+    return ShipmentEventRead.model_validate(ev)
+
+
+async def return_failed_shipment(
+    db: AsyncSession,
+    warehouse_id: int,
+    shipment_id: int,
+    data: ReturnFailedShipmentRequest,
+    actor_id: int,
+) -> ShipmentDetailRead:
+    shp = await _get_shipment(db, warehouse_id, shipment_id, lock=True)
+    if shp.status != "FAILED":
+        raise ConflictError("Only FAILED shipments can be marked RETURNED")
+
+    ret_loc = await get_location(db, warehouse_id, data.return_location_id)
+    if ret_loc.location_type != "RETURNS":
+        raise BadRequestError("return_location_id must be a RETURNS location")
+
+    so = await get_so(db, warehouse_id, shp.sales_order_id)
+    items = (
+        (
+            await db.execute(
+                select(PackageItem)
+                .join(Package, Package.id == PackageItem.package_id)
+                .where(Package.shipment_id == shp.id)
+                .order_by(PackageItem.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not items:
+        raise BadRequestError("Shipment has no packed items to return")
+
+    ret_code = await next_doc_code(db, warehouse_id, "RET")
+    ret = ReturnOrder(
+        warehouse_id=warehouse_id,
+        code=ret_code,
+        return_type="CUSTOMER",
+        status="REQUESTED",
+        partner_id=so.customer_id,
+        sales_order_id=so.id,
+        reason_code="DELIVERY_FAILED",
+        location_id=ret_loc.id,
+        note=data.note or f"Auto-created from failed shipment {shp.code}",
+        created_by=actor_id,
+    )
+    db.add(ret)
+    await db.flush()
+
+    for idx, item in enumerate(items, start=1):
+        db.add(
+            ReturnOrderLine(
+                warehouse_id=warehouse_id,
+                return_order_id=ret.id,
+                line_no=idx,
+                product_id=item.product_id,
+                lot_id=item.lot_id,
+                sales_order_line_id=item.sales_order_line_id,
+                expected_qty=item.qty,
+            )
+        )
+
+    shp.status = "RETURNED"
+    await db.flush()
+    await record_audit(
+        db,
+        actor_id=actor_id,
+        entity_type="shipment",
+        entity_id=shp.id,
+        action="RETURN_CREATED",
+        warehouse_id=warehouse_id,
+        from_status="FAILED",
+        to_status="RETURNED",
+        details={"return_order_id": ret.id, "return_order_code": ret.code},
     )
     return await get_shipment_detail(db, warehouse_id, shp.id)
 

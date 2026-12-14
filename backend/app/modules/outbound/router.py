@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,42 +9,63 @@ from app.modules.outbound.schemas import (
     AssignCarrierRequest,
     CancelSalesOrderRequest,
     DeliverShipmentRequest,
+    DeliveryTripAttachShipmentRequest,
+    DeliveryTripCreate,
+    DeliveryTripDetailRead,
+    DeliveryTripRead,
+    DeliveryTripUpdate,
     FailShipmentRequest,
     PackageCreate,
     PackageItemCreate,
     PackageItemRead,
     PackageRead,
     RedispatchShipmentRequest,
+    ReturnFailedShipmentRequest,
     SalesOrderCreate,
     SalesOrderDetailRead,
     SalesOrderRead,
     SalesOrderUpdate,
     ShipmentCreate,
     ShipmentDetailRead,
+    ShipmentEventCreate,
+    ShipmentEventRead,
     ShipmentRead,
 )
 from app.modules.outbound.services import (
     add_package_item,
     allocate_sales_order,
     assign_carrier,
+    attach_shipment_to_trip,
+    cancel_delivery_trip,
     cancel_sales_order,
     cancel_shipment,
+    complete_delivery_trip,
     confirm_sales_order,
+    create_delivery_trip,
     create_package,
     create_sales_order,
     create_shipment,
     delete_sales_order,
+    depart_delivery_trip,
+    detach_shipment_from_trip,
     dispatch_shipment,
+    get_delivery_trip_detail,
     get_sales_order_detail,
     get_shipment_detail,
+    list_delivery_trips,
     list_sales_orders,
+    list_shipment_events,
     list_shipments,
     mark_shipment_delivered,
     mark_shipment_failed,
     mark_shipment_packed,
+    record_shipment_event,
     redispatch_shipment,
     release_partial_sales_order,
     remove_package_item,
+    return_failed_shipment,
+    start_trip_loading,
+    update_delivery_trip,
     update_sales_order,
 )
 from app.security.rbac import Permission, Principal
@@ -335,3 +358,166 @@ async def cancel_shipment_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> ShipmentDetailRead:
     return await cancel_shipment(db, warehouse_id, shipment_id, principal.id)
+
+
+@router.get("/shipments/{shipment_id}/events", response_model=list[ShipmentEventRead])
+async def list_shipment_events_endpoint(
+    warehouse_id: int,
+    shipment_id: int,
+    _principal: Principal = require_warehouse_permission(Permission.OUTBOUND_READ),
+    db: AsyncSession = Depends(get_db),
+) -> list[ShipmentEventRead]:
+    return await list_shipment_events(db, warehouse_id, shipment_id)
+
+
+@router.post(
+    "/shipments/{shipment_id}/events",
+    response_model=ShipmentEventRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def record_shipment_event_endpoint(
+    warehouse_id: int,
+    shipment_id: int,
+    body: ShipmentEventCreate,
+    principal: Principal = require_warehouse_permission(Permission.OUTBOUND_SHIP),
+    db: AsyncSession = Depends(get_db),
+) -> ShipmentEventRead:
+    return await record_shipment_event(db, warehouse_id, shipment_id, body, principal.id)
+
+
+@router.post("/shipments/{shipment_id}/return", response_model=ShipmentDetailRead)
+async def return_failed_shipment_endpoint(
+    warehouse_id: int,
+    shipment_id: int,
+    body: ReturnFailedShipmentRequest,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> ShipmentDetailRead:
+    return await return_failed_shipment(db, warehouse_id, shipment_id, body, principal.id)
+
+
+# --- Delivery Trips (Phase 2) ---
+
+
+@router.get("/delivery-trips", response_model=Page[DeliveryTripRead])
+async def list_delivery_trips_endpoint(
+    warehouse_id: int,
+    trip_status: str | None = Query(None, alias="status"),
+    driver_user_id: int | None = Query(None),
+    vehicle_asset_id: int | None = Query(None),
+    planned_date: date | None = Query(None),
+    my_trips: bool = Query(False),
+    params: PageParams = Depends(),
+    principal: Principal = require_warehouse_permission(Permission.OUTBOUND_READ),
+    db: AsyncSession = Depends(get_db),
+) -> Page[DeliveryTripRead]:
+    drv = principal.id if my_trips else driver_user_id
+    return await list_delivery_trips(
+        db,
+        warehouse_id,
+        params,
+        status=trip_status,
+        driver_user_id=drv,
+        vehicle_asset_id=vehicle_asset_id,
+        planned_date=planned_date,
+    )
+
+
+@router.post(
+    "/delivery-trips",
+    response_model=DeliveryTripDetailRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_delivery_trip_endpoint(
+    warehouse_id: int,
+    body: DeliveryTripCreate,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await create_delivery_trip(db, warehouse_id, body, principal.id)
+
+
+@router.get("/delivery-trips/{trip_id}", response_model=DeliveryTripDetailRead)
+async def get_delivery_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    _principal: Principal = require_warehouse_permission(Permission.OUTBOUND_READ),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await get_delivery_trip_detail(db, warehouse_id, trip_id)
+
+
+@router.patch("/delivery-trips/{trip_id}", response_model=DeliveryTripDetailRead)
+async def update_delivery_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    body: DeliveryTripUpdate,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await update_delivery_trip(db, warehouse_id, trip_id, body, principal.id)
+
+
+@router.post("/delivery-trips/{trip_id}/shipments", response_model=DeliveryTripDetailRead)
+async def attach_shipment_to_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    body: DeliveryTripAttachShipmentRequest,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await attach_shipment_to_trip(db, warehouse_id, trip_id, body, principal.id)
+
+
+@router.delete(
+    "/delivery-trips/{trip_id}/shipments/{shipment_id}",
+    response_model=DeliveryTripDetailRead,
+)
+async def detach_shipment_from_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    shipment_id: int,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await detach_shipment_from_trip(db, warehouse_id, trip_id, shipment_id, principal.id)
+
+
+@router.post("/delivery-trips/{trip_id}/start-loading", response_model=DeliveryTripDetailRead)
+async def start_trip_loading_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    principal: Principal = require_warehouse_permission(Permission.OUTBOUND_SHIP),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await start_trip_loading(db, warehouse_id, trip_id, principal.id)
+
+
+@router.post("/delivery-trips/{trip_id}/depart", response_model=DeliveryTripDetailRead)
+async def depart_delivery_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    principal: Principal = require_warehouse_permission(Permission.OUTBOUND_SHIP),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await depart_delivery_trip(db, warehouse_id, trip_id, principal.id)
+
+
+@router.post("/delivery-trips/{trip_id}/complete", response_model=DeliveryTripDetailRead)
+async def complete_delivery_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    principal: Principal = require_warehouse_permission(Permission.OUTBOUND_SHIP),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await complete_delivery_trip(db, warehouse_id, trip_id, principal.id)
+
+
+@router.post("/delivery-trips/{trip_id}/cancel", response_model=DeliveryTripDetailRead)
+async def cancel_delivery_trip_endpoint(
+    warehouse_id: int,
+    trip_id: int,
+    principal: Principal = require_warehouse_permission(Permission.WORK_ASSIGN),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryTripDetailRead:
+    return await cancel_delivery_trip(db, warehouse_id, trip_id, principal.id)

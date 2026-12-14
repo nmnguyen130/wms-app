@@ -50,6 +50,8 @@ class Permission(StrEnum):
     RETURNS_APPROVE = "returns:approve"
     MAINTENANCE_READ = "maintenance:read"
     MAINTENANCE_WRITE = "maintenance:write"
+    MAINTENANCE_APPROVE = "maintenance:approve"
+    MAINTENANCE_VERIFY = "maintenance:verify"
     MAINTENANCE_EXECUTE = "maintenance:execute"
     AUDIT_READ = "audit:read"
 
@@ -74,6 +76,7 @@ ROLE_PERMISSIONS: dict[WarehouseRole, frozenset[Permission]] = {
     - {
         Permission.WAREHOUSE_WRITE,
         Permission.RETURNS_APPROVE,
+        Permission.MAINTENANCE_APPROVE,
     },
     WarehouseRole.OPERATOR: _READ_ONLY
     | frozenset(

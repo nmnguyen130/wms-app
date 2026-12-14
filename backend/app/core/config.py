@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: Literal["development", "testing", "production"] = "development"
     API_V1_STR: str = "/api/v1"
     DEBUG: bool = False
+    ENABLE_RLS: bool = False
 
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://localhost:8000"
     MAX_REQUEST_BODY_BYTES: int = 1_048_576

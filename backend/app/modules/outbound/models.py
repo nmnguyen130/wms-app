@@ -123,13 +123,24 @@ class Shipment(Base, TimestampMixin):
             ondelete="RESTRICT",
             name="fk_shipments_staging",
         ),
+        ForeignKeyConstraint(
+            ["warehouse_id", "delivery_trip_id"],
+            ["delivery_trips.warehouse_id", "delivery_trips.id"],
+            ondelete="RESTRICT",
+            name="fk_shipments_trip",
+        ),
         CheckConstraint(
             "status IN ('PACKING','PACKED','SHIPPED','DELIVERED','FAILED','RETURNED','CANCELLED')",
             name="ck_shipments_status",
         ),
         CheckConstraint(
+            "carrier_id IS NULL OR delivery_trip_id IS NULL",
+            name="ck_shipments_carrier_xor_trip",
+        ),
+        CheckConstraint(
             "status NOT IN ('SHIPPED','DELIVERED','FAILED','RETURNED') OR "
-            "(carrier_id IS NOT NULL AND shipped_by IS NOT NULL AND shipped_at IS NOT NULL)",
+            "(num_nonnulls(carrier_id, delivery_trip_id) = 1 "
+            "AND shipped_by IS NOT NULL AND shipped_at IS NOT NULL)",
             name="ck_shipments_shipped_fields",
         ),
         CheckConstraint(
@@ -147,6 +158,7 @@ class Shipment(Base, TimestampMixin):
         ),
         Index("ix_shipments_so", "sales_order_id"),
         Index("ix_shipments_wh_status", "warehouse_id", "status"),
+        Index("ix_shipments_trip_stop", "delivery_trip_id", "stop_sequence"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -158,6 +170,8 @@ class Shipment(Base, TimestampMixin):
     carrier_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("partners.id", ondelete="RESTRICT"), nullable=True
     )
+    delivery_trip_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    stop_sequence: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     tracking_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
@@ -262,4 +276,80 @@ class PackageItem(Base, CreatedAtMixin):
     qty: Mapped[Decimal] = mapped_column(Qty, nullable=False)
     packed_by: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+
+
+class DeliveryTrip(Base, TimestampMixin):
+    __tablename__ = "delivery_trips"
+    __table_args__ = (
+        UniqueConstraint("warehouse_id", "id", name="uq_delivery_trips_wh_id"),
+        UniqueConstraint("warehouse_id", "code", name="uq_delivery_trips_wh_code"),
+        ForeignKeyConstraint(
+            ["warehouse_id", "vehicle_asset_id"],
+            ["assets.warehouse_id", "assets.id"],
+            ondelete="RESTRICT",
+            name="fk_delivery_trips_vehicle",
+        ),
+        CheckConstraint(
+            "status IN ('PLANNED','LOADING','IN_TRANSIT','COMPLETED','CANCELLED')",
+            name="ck_delivery_trips_status",
+        ),
+        CheckConstraint(
+            "completed_at IS NULL OR departed_at IS NULL OR completed_at >= departed_at",
+            name="ck_delivery_trips_times",
+        ),
+        Index("ix_delivery_trips_driver_status", "driver_user_id", "status"),
+        Index("ix_delivery_trips_wh_date", "warehouse_id", "planned_date"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="PLANNED")
+    vehicle_asset_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    driver_user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    planned_date: Mapped[date] = mapped_column(Date, nullable=False)
+    departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ShipmentEvent(Base, CreatedAtMixin):
+    __tablename__ = "shipment_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["warehouse_id", "shipment_id"],
+            ["shipments.warehouse_id", "shipments.id"],
+            ondelete="RESTRICT",
+            name="fk_shipment_events_shipment",
+        ),
+        CheckConstraint(
+            "event_type IN ('PICKED_UP','IN_TRANSIT','OUT_FOR_DELIVERY',"
+            "'DELIVERED','DELIVERY_ATTEMPT_FAILED','EXCEPTION','OTHER')",
+            name="ck_shipment_events_type",
+        ),
+        CheckConstraint(
+            "source IN ('MANUAL','CARRIER_API')",
+            name="ck_shipment_events_source",
+        ),
+        Index("ix_shipment_events_shipment_occurred", "shipment_id", "occurred_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    warehouse_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    shipment_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(Text, nullable=False)
+    location_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False, server_default="MANUAL")
+    recorded_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
     )

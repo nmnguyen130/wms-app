@@ -292,6 +292,11 @@ async def _allocate_so_locked(db: AsyncSession, so: SalesOrder) -> int:
                       AND b.status = 'AVAILABLE'
                       AND b.on_hand_qty > b.reserved_qty
                       AND (lo.expiry_date IS NULL OR lo.expiry_date > current_date)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM cycle_count_lines c
+                        WHERE c.location_id = b.location_id AND c.product_id = b.product_id
+                          AND c.lot_id IS NOT DISTINCT FROM b.lot_id AND c.status <> 'ACCEPTED'
+                      )
                     ORDER BY lo.expiry_date ASC NULLS LAST, l.pick_sequence ASC NULLS LAST, b.id ASC
                     FOR UPDATE OF b
                     """

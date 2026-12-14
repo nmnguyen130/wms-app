@@ -2,8 +2,10 @@ import jwt
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.context import get_current_context
 from app.core.database import get_db
 from app.core.errors import UnauthorizedError
@@ -44,6 +46,15 @@ async def get_current_principal(
     principal = await resolver(db, payload)
     if (ctx := get_current_context()) is not None:
         ctx.user_id = principal.id
+    if settings.ENABLE_RLS:
+        wids = ",".join(str(w) for w in sorted(principal.warehouse_roles.keys()))
+        await db.execute(
+            text(
+                "SELECT set_config('app.is_system_admin', :adm, true), "
+                "set_config('app.warehouse_ids', :wids, true)"
+            ),
+            {"adm": "true" if principal.is_system_admin else "false", "wids": wids},
+        )
     return principal
 
 
