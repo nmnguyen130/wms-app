@@ -41,6 +41,20 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    AI_ENABLED: bool = True
+    AI_PROVIDER: Literal["disabled", "openai_compatible", "gemini"] = "disabled"
+    AI_BASE_URL: str = ""
+    AI_API_KEY: SecretStr | None = None
+    AI_MODEL: str = "gemini-2.5-flash"
+    AI_VISION_MODEL: str = "gemini-2.5-flash"
+    AI_TIMEOUT_SECONDS: float = 30.0
+    AI_MAX_OUTPUT_TOKENS: int = 2048
+    AI_RATE_LIMIT_COPILOT: str = "30/minute"
+    AI_RATE_LIMIT_VISION: str = "10/minute"
+    AI_DAILY_TOKEN_BUDGET_PER_WAREHOUSE: int = 500_000
+    AI_CACHE_TTL_SECONDS: int = 300
+    AI_MAX_UPLOAD_BYTES: int = 5_242_880
+
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"

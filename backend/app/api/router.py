@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.health import health_router
+from app.modules.ai.router import router as ai_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.catalog.router import router as catalog_router
@@ -30,3 +31,4 @@ api_router.include_router(outbound_router)
 api_router.include_router(returns_router)
 api_router.include_router(maintenance_router)
 api_router.include_router(reports_router)
+api_router.include_router(ai_router)

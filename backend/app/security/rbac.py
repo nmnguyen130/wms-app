@@ -54,6 +54,9 @@ class Permission(StrEnum):
     MAINTENANCE_VERIFY = "maintenance:verify"
     MAINTENANCE_EXECUTE = "maintenance:execute"
     AUDIT_READ = "audit:read"
+    AI_READ = "ai:read"
+    AI_COPILOT = "ai:copilot"
+    AI_MANAGE = "ai:manage"
 
 
 _READ_ONLY = frozenset(
@@ -67,6 +70,8 @@ _READ_ONLY = frozenset(
         Permission.RETURNS_READ,
         Permission.MAINTENANCE_READ,
         Permission.AUDIT_READ,
+        Permission.AI_READ,
+        Permission.AI_COPILOT,
     }
 )
 
@@ -109,6 +114,7 @@ ROLE_PERMISSIONS: dict[WarehouseRole, frozenset[Permission]] = {
             Permission.INVENTORY_COUNT,
             Permission.WORK_ASSIGN,
             Permission.MAINTENANCE_WRITE,
+            Permission.AI_MANAGE,
         }
     ),
     WarehouseRole.PROCUREMENT: _READ_ONLY

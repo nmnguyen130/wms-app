@@ -69,6 +69,15 @@ class RateLimitedError(AppError):
         super().__init__(detail, status.HTTP_429_TOO_MANY_REQUESTS, "RATE_LIMITED", headers)
 
 
+class ServiceUnavailableError(AppError):
+    def __init__(
+        self,
+        detail: str = "Service unavailable",
+        code: str = "SERVICE_UNAVAILABLE",
+    ) -> None:
+        super().__init__(detail, status.HTTP_503_SERVICE_UNAVAILABLE, code)
+
+
 def error_response(
     detail: str,
     status_code: int,
