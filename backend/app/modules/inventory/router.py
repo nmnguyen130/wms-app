@@ -5,13 +5,12 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
-    Page,
-    PageParams,
     require_system_admin_or_warehouse_permission,
     require_warehouse_access,
     require_warehouse_permission,
 )
 from app.core.database import get_db, run_with_retry
+from app.core.pagination import Page, PageParams
 from app.modules.inventory.schemas import (
     AdjustmentCreate,
     AdjustmentDetailRead,

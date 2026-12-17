@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.catalog.models import Product
 from app.modules.inbound.models import PurchaseOrder, PurchaseOrderLine, Receipt

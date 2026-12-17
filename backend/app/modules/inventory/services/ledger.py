@@ -7,8 +7,8 @@ from sqlalchemy import case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import BadRequestError, ConflictError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.catalog.models import Lot, Product
 from app.modules.inventory.models import (

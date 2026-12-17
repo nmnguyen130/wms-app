@@ -4,8 +4,8 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.catalog.models import Product
 from app.modules.inventory.models import (

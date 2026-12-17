@@ -209,9 +209,7 @@ async def _order_allocate_pick_pack_ship(
     so_id = r.json()["id"]
     so_line_id = r.json()["lines"][0]["id"]
 
-    r = await ac.post(
-        f"/api/v1/warehouses/{wh_id}/sales-orders/{so_id}/confirm", headers=admin_hdr
-    )
+    r = await ac.post(f"/api/v1/warehouses/{wh_id}/sales-orders/{so_id}/confirm", headers=admin_hdr)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "ALLOCATED"
 
@@ -358,7 +356,5 @@ async def test_inbound_outbound_e2e_lifecycle(
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "POSTED"
 
-    await _order_allocate_pick_pack_ship(
-        pg_client, admin_hdr, op_hdr, wh_id, md, lot_id, suffix
-    )
+    await _order_allocate_pick_pack_ship(pg_client, admin_hdr, op_hdr, wh_id, md, lot_id, suffix)
     await assert_integrity_healthy(pg_client, wh_id, admin_hdr)

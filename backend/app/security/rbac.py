@@ -1,12 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol
-
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ForbiddenError
-from app.security.tokens import TokenPayload
 
 
 class WarehouseRole(StrEnum):
@@ -158,10 +154,6 @@ class Principal:
     id: int
     is_system_admin: bool = False
     warehouse_roles: Mapping[int, frozenset[WarehouseRole]] = field(default_factory=dict)
-
-
-class PrincipalResolver(Protocol):
-    async def __call__(self, db: AsyncSession, payload: TokenPayload) -> Principal: ...
 
 
 def has_warehouse_access(principal: Principal, warehouse_id: int) -> bool:

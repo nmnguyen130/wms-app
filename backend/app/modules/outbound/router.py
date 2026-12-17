@@ -3,8 +3,9 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, require_warehouse_permission
+from app.api.deps import require_warehouse_permission
 from app.core.database import get_db, run_with_retry
+from app.core.pagination import Page, PageParams
 from app.modules.outbound.schemas import (
     AssignCarrierRequest,
     CancelSalesOrderRequest,

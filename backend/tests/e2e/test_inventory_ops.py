@@ -112,9 +112,7 @@ async def _run_replenishment(
         headers=op_hdr,
     )
     assert rule_resp.status_code == 201
-    eval_resp = await ac.post(
-        f"/api/v1/warehouses/{wh_id}/replenishment/evaluate", headers=op_hdr
-    )
+    eval_resp = await ac.post(f"/api/v1/warehouses/{wh_id}/replenishment/evaluate", headers=op_hdr)
     assert eval_resp.status_code == 200
     assert len(eval_resp.json()) == 1
 
@@ -175,9 +173,7 @@ async def _run_cycle_count_and_adjustment(
         )
     ).json()
     conf_so = (
-        await ac.post(
-            f"/api/v1/warehouses/{wh_id}/sales-orders/{so['id']}/confirm", headers=wm_hdr
-        )
+        await ac.post(f"/api/v1/warehouses/{wh_id}/sales-orders/{so['id']}/confirm", headers=wm_hdr)
     ).json()
     assert conf_so["status"] == "CONFIRMED"
 
@@ -241,9 +237,7 @@ async def _run_returns_and_trips(
         )
     ).json()["items"]
     pick_detail = (
-        await ac.get(
-            f"/api/v1/warehouses/{wh_id}/work-orders/{pick_wos[0]['id']}", headers=op_hdr
-        )
+        await ac.get(f"/api/v1/warehouses/{wh_id}/work-orders/{pick_wos[0]['id']}", headers=op_hdr)
     ).json()
     for t in pick_detail["tasks"]:
         assert (
@@ -314,9 +308,7 @@ async def _run_returns_and_trips(
         )
     ).status_code == 200
     assert (
-        await ac.post(
-            f"/api/v1/warehouses/{wh_id}/shipments/{shp['id']}/dispatch", headers=op_hdr
-        )
+        await ac.post(f"/api/v1/warehouses/{wh_id}/shipments/{shp['id']}/dispatch", headers=op_hdr)
     ).status_code == 200
     assert (
         await ac.post(
@@ -402,9 +394,7 @@ async def _run_returns_and_trips(
         )
     ).json()
     assert (
-        await ac.post(
-            f"/api/v1/warehouses/{wh_id}/returns/{sup_ret['id']}/approve", headers=wm_hdr
-        )
+        await ac.post(f"/api/v1/warehouses/{wh_id}/returns/{sup_ret['id']}/approve", headers=wm_hdr)
     ).status_code == 200
     assert (
         await ac.post(
@@ -420,9 +410,7 @@ async def _run_returns_and_trips(
         )
     ).json()["items"]
     sup_wo_detail = (
-        await ac.get(
-            f"/api/v1/warehouses/{wh_id}/work-orders/{sup_wos[0]['id']}", headers=op_hdr
-        )
+        await ac.get(f"/api/v1/warehouses/{wh_id}/work-orders/{sup_wos[0]['id']}", headers=op_hdr)
     ).json()
     for t in sup_wo_detail["tasks"]:
         assert (

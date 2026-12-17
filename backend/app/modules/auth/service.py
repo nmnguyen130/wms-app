@@ -6,9 +6,9 @@ import jwt
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.config import settings
 from app.core.errors import BadRequestError, ConflictError, NotFoundError, UnauthorizedError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.auth.models import RefreshToken, User, UserWarehouseRole
 from app.modules.auth.schemas import (

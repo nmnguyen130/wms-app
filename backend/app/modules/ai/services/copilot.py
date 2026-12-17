@@ -6,9 +6,9 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.config import settings
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.ai.models import AIConversation, AIMessage
 from app.modules.ai.providers import LLMMessage, get_ai_provider
 from app.modules.ai.schemas import (

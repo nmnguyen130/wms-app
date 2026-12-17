@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import (
 from app.core.database import get_db
 from app.main import create_app
 from app.modules.auth.models import User
-from app.modules.auth.service import resolve_principal
 from app.security.passwords import hash_password
 
 
@@ -48,7 +47,7 @@ def make_engine_and_session_factory() -> tuple[AsyncEngine, async_sessionmaker[A
 
 
 def make_pg_app(session_factory: async_sessionmaker[AsyncSession]) -> FastAPI:
-    app = create_app(principal_resolver=resolve_principal)
+    app = create_app()
 
     async def _override_get_db() -> AsyncGenerator[AsyncSession]:
         async with session_factory() as session:

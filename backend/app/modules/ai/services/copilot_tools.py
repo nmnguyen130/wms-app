@@ -6,8 +6,8 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import PageParams
 from app.core.errors import ForbiddenError
+from app.core.pagination import PageParams
 from app.modules.ai.providers.base import ToolSpec
 from app.modules.ai.services.forecasting import get_demand_forecasts
 from app.modules.catalog.models import Lot, Product

@@ -2,14 +2,13 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
-    Page,
-    PageParams,
     get_current_principal,
     require_system_admin,
     require_system_admin_or_warehouse_permission,
     require_warehouse_permission,
 )
 from app.core.database import get_db
+from app.core.pagination import Page, PageParams
 from app.modules.warehouses.schemas import WarehouseCreate, WarehouseRead, WarehouseUpdate
 from app.modules.warehouses.service import (
     create_warehouse,

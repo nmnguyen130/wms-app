@@ -45,9 +45,7 @@ async def assign_roles(
     assert r.status_code == 200, r.text
 
 
-async def assert_integrity_healthy(
-    ac: AsyncClient, wh_id: int, headers: dict[str, str]
-) -> None:
+async def assert_integrity_healthy(ac: AsyncClient, wh_id: int, headers: dict[str, str]) -> None:
     r = await ac.get(f"/api/v1/warehouses/{wh_id}/inventory/integrity-check", headers=headers)
     assert r.status_code == 200, r.text
     data = r.json()

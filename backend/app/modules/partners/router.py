@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, get_current_principal, require_global_master_write
+from app.api.deps import get_current_principal, require_global_master_write
 from app.core.database import get_db
+from app.core.pagination import Page, PageParams
 from app.modules.partners.schemas import PartnerCreate, PartnerRead, PartnerUpdate
 from app.modules.partners.service import (
     create_partner,

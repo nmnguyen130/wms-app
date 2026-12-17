@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.ai.schemas import AssigneeRecommendation, SeverityLevel, WorkSlaRiskItem
 from app.modules.auth.models import User, UserWarehouseRole
 from app.modules.work.models import WorkOrder, WorkTask

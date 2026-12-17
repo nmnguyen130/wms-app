@@ -4,8 +4,8 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import ConflictError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.warehouses.models import DocumentCounter, Warehouse
 from app.modules.warehouses.schemas import WarehouseCreate, WarehouseRead, WarehouseUpdate

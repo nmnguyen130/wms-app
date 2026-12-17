@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, patch
 
 from httpx import ASGITransport, AsyncClient
 
+from app.api.deps import get_current_principal
 from app.core.database import get_db
 from app.main import create_app
 from app.modules.ai.providers.base import LLMMessage, LLMResponse, ToolCall, ToolSpec, VisionInput
 from app.modules.ai.providers.registry import clear_ai_provider_override, set_ai_provider_override
 from app.modules.ai.services.copilot_tools import allowed_tool_specs
 from app.security.rbac import Principal, WarehouseRole
-from app.security.tokens import create_access_token
 
 
 class _DummyScalarResult:
@@ -152,20 +152,18 @@ def _make_client(
     warehouse_id: int = 1,
 ) -> tuple[AsyncClient, dict[str, str]]:
     principal = Principal(id=10, warehouse_roles={warehouse_id: roles})
+    app = create_app()
 
-    async def _resolver(_db, _payload):
+    async def _override_principal() -> Principal:
         return principal
-
-    app = create_app(principal_resolver=_resolver)
 
     async def _override_db() -> AsyncGenerator[_FakeAIDB]:
         yield fake_db
 
+    app.dependency_overrides[get_current_principal] = _override_principal
     app.dependency_overrides[get_db] = _override_db
-    issued = create_access_token(10, 1)
-    headers = {"Authorization": f"Bearer {issued.token}"}
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-    return client, headers
+    return client, {}
 
 
 def test_copilot_tools_respect_rbac() -> None:

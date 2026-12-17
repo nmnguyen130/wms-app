@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.audit.service import record_audit
 from app.modules.auth.service import load_user_warehouse_roles
 from app.modules.inventory.services.ledger import ensure_balance, release_reservation

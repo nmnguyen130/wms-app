@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, paginate
+from app.core.pagination import Page, PageParams, paginate
 from app.modules.reports.schemas import (
     InventoryAgingItem,
     LotTraceItem,

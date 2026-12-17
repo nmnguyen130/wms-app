@@ -4,8 +4,9 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Page, PageParams, require_warehouse_permission
+from app.api.deps import require_warehouse_permission
 from app.core.database import get_db
+from app.core.pagination import Page, PageParams
 from app.modules.ai.schemas import (
     AIInsightRead,
     AIUsageSummaryResponse,
